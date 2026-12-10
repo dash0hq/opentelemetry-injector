@@ -11,6 +11,7 @@ const jvm = @import("jvm.zig");
 const nodejs = @import("nodejs.zig");
 const print = @import("print.zig");
 const proc = @import("proc.zig");
+const proc_self_environ_values = @import("proc_self_environ_values.zig");
 const python = @import("python.zig");
 const ruby = @import("ruby.zig");
 const res_attrs = @import("resource_attributes.zig");
@@ -48,7 +49,7 @@ fn initEnviron() callconv(.c) void {
         print.printError("using default log level {}", .{print.getLogLevel()});
     };
 
-    if (proc.getOtelInjectorDisabled()) {
+    if (proc_self_environ_values.getOtelInjectorDisabled()) {
         print.printInfo(
             "Injector has been explicitly disabled via {s}, no environment variables will be modified.",
             .{proc.otel_injector_disabled_env_var_name},

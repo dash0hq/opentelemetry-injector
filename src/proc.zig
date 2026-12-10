@@ -8,6 +8,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const print = @import("print.zig");
+const proc_self_environ_values = @import("proc_self_environ_values.zig");
 const types = @import("types.zig");
 const options = @import("config_generated.zig");
 
@@ -25,45 +26,6 @@ pub const otel_injector_disabled_env_var_name = options.disabled.env_name.?;
 
 const max_getenv_entry_length = 8192;
 const max_getenv_buffer_len = max_getenv_entry_length * 2;
-
-pub const LogLevel = @import("config_option.zig").LogLevel;
-
-/// Values read from /proc/self/environ before the configuration, needed early by every module (logging, disabling).
-pub const ProcSelfEnvironValues = struct {
-    log_level: LogLevel = options.log_level.default_value,
-    pid: u32 = 0,
-    otel_injector_disabled: bool = options.disabled.default_value,
-};
-
-var proc_self_environ_values: ProcSelfEnvironValues = .{};
-
-pub fn resetProcSelfEnvironValues() void {
-    proc_self_environ_values = .{};
-}
-
-pub fn getPid() u32 {
-    return proc_self_environ_values.pid;
-}
-
-pub fn setPid(pid: u32) void {
-    proc_self_environ_values.pid = pid;
-}
-
-pub fn getLogLevel() LogLevel {
-    return proc_self_environ_values.log_level;
-}
-
-pub fn setLogLevel(log_level: LogLevel) void {
-    proc_self_environ_values.log_level = log_level;
-}
-
-pub fn getOtelInjectorDisabled() bool {
-    return proc_self_environ_values.otel_injector_disabled;
-}
-
-pub fn setOtelInjectorDisabled(otel_injector_disabled: bool) void {
-    proc_self_environ_values.otel_injector_disabled = otel_injector_disabled;
-}
 
 /// Function type for reading environment variables, abstracting over reading from
 /// /proc/self/environ (production) vs std.c.environ (tests).
@@ -119,7 +81,7 @@ pub fn initFromProcSelfEnviron(io: std.Io) !void {
 }
 
 fn initFromEnvironFile(io: std.Io, self_environ_path: []const u8) !void {
-    setPid(switch (builtin.target.os.tag) {
+    proc_self_environ_values.setPid(switch (builtin.target.os.tag) {
         .linux => @intCast(std.os.linux.getpid()),
         // Note: the injector does not support any OS besides Linux, this case is only here to support running Zig unit
         // tests directly on Darwin.
@@ -150,17 +112,17 @@ fn initFromEnvironFile(io: std.Io, self_environ_path: []const u8) !void {
     defer if (disabled_value) |v| allocator.free(v);
 
     if (disabled_value) |v| {
-        setOtelInjectorDisabled(options.disabled.parseEnvironmentScalar(v));
+        proc_self_environ_values.setOtelInjectorDisabled(options.disabled.parseEnvironmentScalar(v));
     }
 
     if (log_level_value) |log_level| {
         const parsed = options.log_level.parseEnvironmentScalar(log_level) catch blk: {
             print.printError("unknown value for OTEL_INJECTOR_LOG_LEVEL: \"{s}\" -- valid log levels are \"debug\", \"info\", \"warn\", \"error\", \"none\".", .{log_level});
-            break :blk getLogLevel();
+            break :blk proc_self_environ_values.getLogLevel();
         };
-        setLogLevel(parsed);
+        proc_self_environ_values.setLogLevel(parsed);
     }
-    print.printDebug("log level: {}", .{getLogLevel()});
+    print.printDebug("log level: {}", .{proc_self_environ_values.getLogLevel()});
 }
 
 fn takeSentinelOrDiscardOverlyLongLine(reader: *std.Io.File.Reader) ![:0]u8 {
@@ -178,7 +140,7 @@ fn takeSentinelOrDiscardOverlyLongLine(reader: *std.Io.File.Reader) ![:0]u8 {
 }
 
 test "initFromEnvironFile: empty /proc/self/environ" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
@@ -186,12 +148,12 @@ test "initFromEnvironFile: empty /proc/self/environ" {
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
     // verify that the default log level is set
-    try testing.expectEqual(.Error, getLogLevel());
-    try testing.expectEqual(false, getOtelInjectorDisabled());
+    try testing.expectEqual(.Error, proc_self_environ_values.getLogLevel());
+    try testing.expectEqual(false, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: nothing is not set" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
@@ -199,122 +161,122 @@ test "initFromEnvironFile: nothing is not set" {
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
     // verify that the default log level is set
-    try testing.expectEqual(.Error, getLogLevel());
-    try testing.expectEqual(false, getOtelInjectorDisabled());
+    try testing.expectEqual(.Error, proc_self_environ_values.getLogLevel());
+    try testing.expectEqual(false, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_LOG_LEVEL=debug" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-log-level-debug" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.Debug, getLogLevel());
+    try testing.expectEqual(.Debug, proc_self_environ_values.getLogLevel());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_LOG_LEVEL=info" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-log-level-info" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.Info, getLogLevel());
+    try testing.expectEqual(.Info, proc_self_environ_values.getLogLevel());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_LOG_LEVEL=warn" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-log-level-warn" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.Warn, getLogLevel());
+    try testing.expectEqual(.Warn, proc_self_environ_values.getLogLevel());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_LOG_LEVEL=error" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-log-level-error" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.Error, getLogLevel());
+    try testing.expectEqual(.Error, proc_self_environ_values.getLogLevel());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_LOG_LEVEL=none" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-log-level-none" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.None, getLogLevel());
+    try testing.expectEqual(.None, proc_self_environ_values.getLogLevel());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_LOG_LEVEL is an arbitrary string" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-log-level-arbitrary-string" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.Error, getLogLevel());
+    try testing.expectEqual(.Error, proc_self_environ_values.getLogLevel());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_DISABLED=true" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-injector-disabled-true" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(true, getOtelInjectorDisabled());
+    try testing.expectEqual(true, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_DISABLED=false" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-injector-disabled-false" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(false, getOtelInjectorDisabled());
+    try testing.expectEqual(false, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_DISABLED=1" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-injector-disabled-1" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(true, getOtelInjectorDisabled());
+    try testing.expectEqual(true, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: OTEL_INJECTOR_DISABLED is an arbitrary string" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/environ-injector-disabled-arbitrary-string" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(false, getOtelInjectorDisabled());
+    try testing.expectEqual(false, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: both OTEL_INJECTOR_LOG_LEVEL and OTEL_INJECTOR_DISABLED are set" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
 
     const environ_files = [_][]const u8{
         "unit-test-assets/proc-self-environ/environ-log-level-then-disabled",
@@ -328,9 +290,9 @@ test "initFromEnvironFile: both OTEL_INJECTOR_LOG_LEVEL and OTEL_INJECTOR_DISABL
         const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, environ_file });
         defer allocator.free(absolute_path_to_environ_file);
         try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-        try testing.expectEqual(true, getOtelInjectorDisabled());
-        try testing.expectEqual(true, getOtelInjectorDisabled());
-        resetProcSelfEnvironValues();
+        try testing.expectEqual(true, proc_self_environ_values.getOtelInjectorDisabled());
+        try testing.expectEqual(true, proc_self_environ_values.getOtelInjectorDisabled());
+        proc_self_environ_values.reset();
     }
 }
 
@@ -340,7 +302,7 @@ test "initFromEnvironFile: unreadable environ file falls back to defaults" {
     if (builtin.target.os.tag == .linux and std.os.linux.geteuid() == 0) return;
     if (builtin.target.os.tag == .macos and std.c.geteuid() == 0) return;
 
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     var tmp_dir = testing.tmpDir(.{});
     defer tmp_dir.cleanup();
@@ -359,20 +321,20 @@ test "initFromEnvironFile: unreadable environ file falls back to defaults" {
     // Must return without an error so the caller does not log at Error level.
     try initFromEnvironFile(testing.io, path);
     // Defaults must be used since the file was unreadable.
-    try testing.expectEqual(.Error, getLogLevel());
-    try testing.expectEqual(false, getOtelInjectorDisabled());
+    try testing.expectEqual(.Error, proc_self_environ_values.getLogLevel());
+    try testing.expectEqual(false, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "initFromEnvironFile: overly long environment variable" {
-    defer resetProcSelfEnvironValues();
+    defer proc_self_environ_values.reset();
     const allocator = testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
     defer allocator.free(cwd_path);
     const absolute_path_to_environ_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-environ/overly-long-env-var" });
     defer allocator.free(absolute_path_to_environ_file);
     try initFromEnvironFile(testing.io, absolute_path_to_environ_file);
-    try testing.expectEqual(.None, getLogLevel());
-    try testing.expectEqual(true, getOtelInjectorDisabled());
+    try testing.expectEqual(.None, proc_self_environ_values.getLogLevel());
+    try testing.expectEqual(true, proc_self_environ_values.getOtelInjectorDisabled());
 }
 
 test "OTEL_INJECTOR_DISABLED: correctly identifies true and false values" {

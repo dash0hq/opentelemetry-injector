@@ -3,13 +3,13 @@
 
 const std = @import("std");
 
-const proc = @import("proc.zig");
+const proc_self_environ_values = @import("proc_self_environ_values.zig");
 const types = @import("types.zig");
 
 const log_prefix = "[otel-injector] ";
 
-pub inline fn getLogLevel() proc.LogLevel {
-    return proc.getLogLevel();
+pub inline fn getLogLevel() proc_self_environ_values.LogLevel {
+    return proc_self_environ_values.getLogLevel();
 }
 
 pub inline fn isDebug() bool {
@@ -23,19 +23,19 @@ pub fn printDebug(comptime fmt: []const u8, args: anytype) void {
 }
 
 pub fn printInfo(comptime fmt: []const u8, args: anytype) void {
-    if (@backingInt(getLogLevel()) <= @backingInt(proc.LogLevel.Info)) {
+    if (@backingInt(getLogLevel()) <= @backingInt(proc_self_environ_values.LogLevel.Info)) {
         _printMessage(fmt, args);
     }
 }
 
 pub fn printWarn(comptime fmt: []const u8, args: anytype) void {
-    if (@backingInt(getLogLevel()) <= @backingInt(proc.LogLevel.Warn)) {
+    if (@backingInt(getLogLevel()) <= @backingInt(proc_self_environ_values.LogLevel.Warn)) {
         _printMessage(fmt, args);
     }
 }
 
 pub fn printError(comptime fmt: []const u8, args: anytype) void {
-    if (@backingInt(getLogLevel()) <= @backingInt(proc.LogLevel.Error)) {
+    if (@backingInt(getLogLevel()) <= @backingInt(proc_self_environ_values.LogLevel.Error)) {
         _printMessage(fmt, args);
     }
 }
@@ -46,5 +46,5 @@ pub fn printPanic(msg: []const u8) void {
 }
 
 fn _printMessage(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print(log_prefix ++ "[{d:>7}] " ++ fmt ++ "\n", .{proc.getPid()} ++ args);
+    std.debug.print(log_prefix ++ "[{d:>7}] " ++ fmt ++ "\n", .{proc_self_environ_values.getPid()} ++ args);
 }
