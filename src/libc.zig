@@ -641,6 +641,58 @@ test "findGlibcMemoryRangeAndLookupMemoryLocations: continue to read after disca
     try testing.expectEqual(__test_find_symbol_succeed_on_attempt, __test_find_symbol_actual_attempts);
 }
 
+test "findGlibcMemoryRangeAndLookupMemoryLocations: finds a libc replaced since it was mapped" {
+    const allocator = std.testing.allocator;
+    const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(cwd_path);
+    // maps-glibc-x86_64 with " (deleted)" appended to the libc paths, as after a glibc package upgrade.
+    const absolute_path_to_maps_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-maps/maps-glibc-deleted-libc" });
+    defer allocator.free(absolute_path_to_maps_file);
+
+    // The same libc memory ranges as in maps-glibc-x86_64, found on the second attempt of the first pass.
+    __test_find_symbol_actual_attempts = 0;
+    __test_find_symbol_succeed_on_attempt = 2;
+    const libc_info = try findGlibcMemoryRangeAndLookupMemoryLocations(
+        testing.io,
+        absolute_path_to_maps_file,
+        .{
+            .flavor = .GNU,
+            .name = glibc_name,
+        },
+        mockFindSymbolsInMemoryRange,
+    );
+    try testing.expectEqual(.GNU, libc_info.flavor);
+    try test_util.expectMemoryRangeLimit(0x7fffff2e6000, libc_info.getenv_fn_ptr);
+    try test_util.expectMemoryRangeLimit(0x7fffff43c000, libc_info.setenv_fn_ptr);
+    try testing.expectEqual(__test_find_symbol_succeed_on_attempt, __test_find_symbol_actual_attempts);
+}
+
+test "findGlibcMemoryRangeAndLookupMemoryLocations: skips malformed lines" {
+    const allocator = std.testing.allocator;
+    const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(cwd_path);
+    // maps-glibc-x86_64 with a line for libc.so.6 whose address range cannot be parsed, before the actual libc lines.
+    const absolute_path_to_maps_file = try std.fs.path.resolve(allocator, &.{ cwd_path, "unit-test-assets/proc-self-maps/maps-glibc-malformed-line" });
+    defer allocator.free(absolute_path_to_maps_file);
+
+    // The same libc memory ranges as in maps-glibc-x86_64, found on the second attempt of the first pass.
+    __test_find_symbol_actual_attempts = 0;
+    __test_find_symbol_succeed_on_attempt = 2;
+    const libc_info = try findGlibcMemoryRangeAndLookupMemoryLocations(
+        testing.io,
+        absolute_path_to_maps_file,
+        .{
+            .flavor = .GNU,
+            .name = glibc_name,
+        },
+        mockFindSymbolsInMemoryRange,
+    );
+    try testing.expectEqual(.GNU, libc_info.flavor);
+    try test_util.expectMemoryRangeLimit(0x7fffff2e6000, libc_info.getenv_fn_ptr);
+    try test_util.expectMemoryRangeLimit(0x7fffff43c000, libc_info.setenv_fn_ptr);
+    try testing.expectEqual(__test_find_symbol_succeed_on_attempt, __test_find_symbol_actual_attempts);
+}
+
 test "findGlibcMemoryRangeAndLookupMemoryLocations: continue to read after discarding overly long line in second pass" {
     const allocator = std.testing.allocator;
     const cwd_path = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
