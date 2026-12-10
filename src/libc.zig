@@ -828,8 +828,8 @@ fn processOneMuslProcSelfMapsLine(
         return null;
     }
 
-    // In contrast to the logic for glibc we are deliberately not checking for the name of the libarary here for musl,
-    // the entry.start == at_base check below will only let one specific memory range got into the
+    // In contrast to the logic for glibc we are deliberately not checking for the name of the library here for musl,
+    // the entry.start == at_base check below will only let one specific memory range go into the
     // dlsym_lookup_fn, so no further checks are necessary.
     // This is also the reason why there is no second-pass over /proc/self/maps where we try to find the correct
     // musl memory range by attempting dlsym_lookup_fn for every entry with matching permissions.
