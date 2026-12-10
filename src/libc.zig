@@ -412,7 +412,7 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
     //
     // First pass/fast path: look for an entry in /proc/self/maps that matches the libc name.
     while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
-        if (try processOneGlibcProcSelfMapsLine(
+        if (processOneGlibcProcSelfMapsLine(
             self_maps_path,
             libc_name_and_flavor,
             dlsym_lookup_fn,
@@ -432,7 +432,7 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
             var buffer: [reader_buffer_len]u8 = undefined;
             const chars = reader.interface.readSliceShort(&buffer) catch 0;
             const line = buffer[0..chars];
-            if (try processOneGlibcProcSelfMapsLine(
+            if (processOneGlibcProcSelfMapsLine(
                 self_maps_path,
                 libc_name_and_flavor,
                 dlsym_lookup_fn,
@@ -451,7 +451,7 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
     maps_file = try std.Io.Dir.openFileAbsolute(io, self_maps_path, .{});
     reader = maps_file.readerStreaming(io, &reader_buf);
     while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
-        if (try processOneGlibcProcSelfMapsLine(
+        if (processOneGlibcProcSelfMapsLine(
             self_maps_path,
             libc_name_and_flavor,
             dlsym_lookup_fn,
@@ -471,7 +471,7 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
             var buffer: [reader_buffer_len]u8 = undefined;
             const chars = reader.interface.readSliceShort(&buffer) catch 0;
             const line = buffer[0..chars];
-            if (try processOneGlibcProcSelfMapsLine(
+            if (processOneGlibcProcSelfMapsLine(
                 self_maps_path,
                 libc_name_and_flavor,
                 dlsym_lookup_fn,
@@ -494,7 +494,7 @@ fn processOneGlibcProcSelfMapsLine(
     line: []u8,
     check_lib_name: bool,
     debug_label: []const u8,
-) !?types.LibCInfo {
+) ?types.LibCInfo {
     const entry = proc.parseMapsLine(line) orelse return null;
     if (!memoryRangeHasMatchingPermissions(entry.permissions)) {
         return null;
@@ -782,7 +782,7 @@ fn findMuslMemoryRangeAndLookupMemoryLocations(
     var reader = maps_file.readerStreaming(io, &reader_buf);
 
     while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
-        if (try processOneMuslProcSelfMapsLine(
+        if (processOneMuslProcSelfMapsLine(
             self_maps_path,
             libc_name_and_flavor,
             dlsym_lookup_fn,
@@ -801,7 +801,7 @@ fn findMuslMemoryRangeAndLookupMemoryLocations(
             var buffer: [reader_buffer_len]u8 = undefined;
             const chars = reader.interface.readSliceShort(&buffer) catch 0;
             const line = buffer[0..chars];
-            if (try processOneMuslProcSelfMapsLine(
+            if (processOneMuslProcSelfMapsLine(
                 self_maps_path,
                 libc_name_and_flavor,
                 dlsym_lookup_fn,
@@ -822,7 +822,7 @@ fn processOneMuslProcSelfMapsLine(
     dlsym_lookup_fn: DlsymLookupFn,
     at_base: usize,
     line: []u8,
-) !?types.LibCInfo {
+) ?types.LibCInfo {
     const entry = proc.parseMapsLine(line) orelse return null;
     if (!memoryRangeHasMatchingPermissions(entry.permissions)) {
         return null;
