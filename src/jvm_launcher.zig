@@ -15,7 +15,7 @@ const testing = std.testing;
 /// Dealing with this would require adding logic to parse command line options for not just java, but the java
 /// tools (which prefix with -J).
 pub fn getJavaMajorVersion(io: std.Io, allocator: std.mem.Allocator, get_env: proc.GetenvFn) !?u32 {
-    return getJavaMajorVersionFromFiles(io, allocator, get_env, proc.proc_self_cmdline_path, proc.proc_self_maps_path);
+    return getJavaMajorVersionFromFiles(io, allocator, get_env, proc.self_cmdline_path, proc.self_maps_path);
 }
 
 fn getJavaMajorVersionFromFiles(io: std.Io, allocator: std.mem.Allocator, get_env: proc.GetenvFn, cmdline_path: []const u8, maps_path: []const u8) !?u32 {

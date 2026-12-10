@@ -44,7 +44,7 @@ pub const DlsymLookupFn = *const fn (LibCNameAndFlavor, usize, usize) @typeInfo(
 ///    have to support the infinite number of corner cases of the various libc flavors and versions.
 /// 3. Use the loaded libc's `dlsym` function to look up the symbols we need (getenv, setenv).
 pub fn getLibCInfo(io: std.Io, gpa: std.mem.Allocator) !types.LibCInfo {
-    return doGetLibCInfo(io, gpa, proc.proc_self_exe_path, proc.proc_self_maps_path);
+    return doGetLibCInfo(io, gpa, proc.self_exe_path, proc.self_maps_path);
 }
 
 fn doGetLibCInfo(io: std.Io, gpa: std.mem.Allocator, self_exe_path: []const u8, self_maps_path: []const u8) !types.LibCInfo {

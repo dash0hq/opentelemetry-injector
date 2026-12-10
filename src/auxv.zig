@@ -12,7 +12,7 @@ const testing = std.testing;
 // Executables requiring getauxval will bind to libc's getauxval, not the symbol exported here.
 pub export fn getauxval(auxv_type: u32) callconv(.c) usize {
     // C ABI entry point: no caller can hand us an Io, so use the global single-threaded one.
-    return readAuxValFromFile(std.Io.Threaded.global_single_threaded.io(), auxv_type, proc.proc_self_auxv_path);
+    return readAuxValFromFile(std.Io.Threaded.global_single_threaded.io(), auxv_type, proc.self_auxv_path);
 }
 
 fn readAuxValFromFile(io: std.Io, auxv_type: u32, auxv_path: []const u8) usize {

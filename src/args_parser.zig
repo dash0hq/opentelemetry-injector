@@ -12,7 +12,7 @@ const proc = @import("proc.zig");
 pub fn cmdLineForPID(io: std.Io, allocator: std.mem.Allocator) ![]const []const u8 {
     // Read the entire file (typically small, < 4KB for most processes)
     const max_size = 64 * 1024; // 64KB should be more than enough
-    const file = try std.Io.Dir.openFileAbsolute(io, proc.proc_self_cmdline_path, .{});
+    const file = try std.Io.Dir.openFileAbsolute(io, proc.self_cmdline_path, .{});
     defer file.close(io);
     // procfs reports a file size of 0, so a positional reader would return nothing; stream instead.
     var reader = file.readerStreaming(io, &.{});
