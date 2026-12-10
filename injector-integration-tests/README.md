@@ -19,6 +19,8 @@ Usage
 * `TEST_SETS=default,nodejs,jvm,sdk-does-not-exist,sdk-cannot-be-accessed` to only run a subset of test sets.
   The test set names are the different `injector-integration-tests/tests/*.tests` files.
   Can be combined with `ARCHITECTURES`, `LIBC_FLAVORS` etc.
+* `SKIP_TEST_SETS=ruby-versions scripts/test-all.sh` to run every test set except the listed ones.
+  Can be combined with `ARCHITECTURES`, `LIBC_FLAVORS` etc.
 * `TEST_CASES="injects NODE_OPTIONS if it is not present" scripts/test-all.sh` to only run test cases whose names _exactly match_ one of the provided strings.
   The test cases are listed in the different test sets, i.e. the `injector-integration-tests/tests/*.tests` files.
   Can be combined with `ARCHITECTURES`, `LIBC_FLAVORS` etc., cannot be combined with `TEST_CASES_CONTAINING`.
