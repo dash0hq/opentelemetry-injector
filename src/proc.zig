@@ -13,7 +13,7 @@ const options = @import("config_generated.zig");
 
 const testing = std.testing;
 
-/// Paths of the procfs files the injector reads about the current process.
+// Paths of the procfs files the injector reads about the current process.
 pub const proc_self_auxv_path = "/proc/self/auxv";
 pub const proc_self_cmdline_path = "/proc/self/cmdline";
 pub const proc_self_environ_path = "/proc/self/environ";
