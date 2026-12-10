@@ -42,7 +42,7 @@ pub const Eligibility = enum {
 var eligibility_cache: ?Eligibility = null;
 
 /// Determines, once per process, whether it should receive the Ruby auto-instrumentation. Detection reads
-/// /proc/self/maps, so callers run their cheaper checks first.
+/// /proc/self/maps in Ruby processes, so callers run their cheaper checks first.
 fn determineEligibility(io: std.Io, configuration: config.InjectorConfiguration) Eligibility {
     if (eligibility_cache) |eligibility| return eligibility;
     const eligibility = computeEligibility(
@@ -101,7 +101,7 @@ fn computeEligibility(
 // ruby-build, and therefore of rbenv, asdf, and mise). In both cases the object is mapped and relocated before the
 // injector's constructor runs, and the symbol is read-only data that needs no initialization, so it can be read
 // straight from memory without loading anything. The executable is found through the program headers in the
-// auxiliary vector, and libruby.so through /proc/self/maps.
+// auxiliary vector, and libruby.so through /proc/self/maps, which is only read when the executable needs libruby.
 //
 // No other process exports this symbol: not shells or the wrapper scripts that later exec Ruby (Fedora's
 // /usr/bin/ruby is one), and not Ruby implementations other than MRI, such as JRuby (a JVM) or TruffleRuby.
@@ -153,25 +153,39 @@ const ReadRubyVersionFn = fn (start: usize, end: usize) ?RubyVersion;
 /// Returns the version of the Ruby interpreter loaded in the current process, or null when the process is not running
 /// MRI, or its version cannot be read.
 fn detectRubyVersion(io: std.Io) ?RubyVersion {
-    if (readRubyVersionFromMainExecutable()) |version| {
-        print.printDebug("Ruby version detection: found Ruby {d}.{d} in the executable.", .{ version.major, version.minor });
-        return version;
-    }
-    return detectRubyVersionFromMaps(io, proc.self_maps_path, readRubyVersionFromMemory) catch |err| {
-        print.printDebug("Ruby version detection: cannot read \"{s}\": {}", .{ proc.self_maps_path, err });
-        return null;
-    };
-}
-
-/// Reads the version of a statically linked Ruby from the main executable, located through the program headers the
-/// kernel reports in the auxiliary vector, like the dynamic linker does.
-fn readRubyVersionFromMainExecutable() ?RubyVersion {
+    // The main executable is located through the program headers the kernel reports in the auxiliary vector, like the
+    // dynamic linker does.
     const executable = elf.ElfDynLib.openMainExecutable(auxv.getauxval(std.elf.AT.PHDR), auxv.getauxval(std.elf.AT.PHNUM)) catch |err| {
         print.printDebug("Ruby version detection: cannot inspect the executable: {}", .{err});
         return null;
     };
-    const api_version = executable.lookup([*]const c_int, ruby_api_version_symbol) orelse return null;
-    return versionFromApiVersion(api_version[0..3]);
+    return detectRubyVersionOfExecutable(io, &executable, proc.self_maps_path, readRubyVersionFromMemory);
+}
+
+/// Reads the version from the executable when Ruby is statically linked into it, or from libruby when the executable
+/// needs it. The dynamic linker maps libruby before the injector runs, so an executable that does not need it is not
+/// Ruby, and /proc/self/maps is not read at all, like Node.js detection does with libnode.so.
+fn detectRubyVersionOfExecutable(
+    io: std.Io,
+    executable: *const elf.ElfDynLib,
+    maps_path: []const u8,
+    comptime read_ruby_version: ReadRubyVersionFn,
+) ?RubyVersion {
+    if (executable.lookup([*]const c_int, ruby_api_version_symbol)) |api_version| {
+        const version = versionFromApiVersion(api_version[0..3]) orelse return null;
+        print.printDebug("Ruby version detection: found Ruby {d}.{d} in the executable.", .{ version.major, version.minor });
+        return version;
+    }
+    if (!needsLibruby(executable)) return null;
+    return detectRubyVersionFromMaps(io, maps_path, read_ruby_version) catch |err| {
+        print.printDebug("Ruby version detection: cannot read \"{s}\": {}", .{ maps_path, err });
+        return null;
+    };
+}
+
+/// Matches the DT_NEEDED entry of libruby across distributions, with the same naming schemes as isLibruby.
+fn needsLibruby(executable: *const elf.ElfDynLib) bool {
+    return executable.needsLibraryWithPrefix("libruby.so") or executable.needsLibraryWithPrefix("libruby-");
 }
 
 /// Looks for libruby in /proc/self/maps and reads the version from where it is mapped.
@@ -977,4 +991,34 @@ test "detectRubyVersionFromMaps: reads only the first mapping of a file at offse
     defer testing.allocator.free(maps_path);
 
     try testing.expect(try detectRubyVersionFromMaps(testing.io, maps_path, fakeReadRubyVersion) == null);
+}
+
+fn detectRubyVersionOfTestImage(needed_library: ?[]const u8) !?RubyVersion {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // fakeReadRubyVersion finds Ruby 3.1 in the libruby mapped at 0x5000.
+    const maps =
+        \\1000-2000 r--p 00000000 08:01 1 /usr/bin/ruby
+        \\5000-6000 r--p 00000000 08:01 3 /usr/lib/libruby.so.3.1
+        \\
+    ;
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "maps", .data = maps });
+    const maps_path = try tmp.dir.realPathFileAlloc(testing.io, "maps", testing.allocator);
+    defer testing.allocator.free(maps_path);
+
+    var image: test_util.ElfTestImage = undefined;
+    image.init(.{ .needed_library = needed_library });
+    const executable = try elf.ElfDynLib.openMainExecutable(image.programHeadersAddress(), image.program_headers.len);
+    return detectRubyVersionOfExecutable(testing.io, &executable, maps_path, fakeReadRubyVersion);
+}
+
+test "detectRubyVersionOfExecutable: reads /proc/self/maps when the executable needs libruby" {
+    try testing.expectEqualDeep(RubyVersion{ .major = 3, .minor = 1 }, (try detectRubyVersionOfTestImage("libruby.so.3.1")).?);
+    try testing.expectEqualDeep(RubyVersion{ .major = 3, .minor = 1 }, (try detectRubyVersionOfTestImage("libruby-3.1.so.3.1")).?);
+}
+
+test "detectRubyVersionOfExecutable: does not read /proc/self/maps when the executable does not need libruby" {
+    try testing.expect(try detectRubyVersionOfTestImage(null) == null);
+    try testing.expect(try detectRubyVersionOfTestImage("libc.so.6") == null);
+    try testing.expect(try detectRubyVersionOfTestImage("librubberband.so.2") == null);
 }
