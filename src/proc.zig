@@ -48,19 +48,10 @@ fn getenvFromFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8, na
     defer environ_file.close(io);
     var buf: [max_getenv_buffer_len]u8 = undefined;
     var reader = environ_file.readerStreaming(io, &buf);
-    while (takeSentinelOrDiscardOverlyLongLine(&reader)) |environ_entry| {
+    while (try takeDelimiterSkippingOverlyLong(&reader.interface, 0)) |environ_entry| {
         if (matchEntry(environ_entry, name)) |value| {
             return try allocator.dupe(u8, value);
         }
-    } else |err| switch (err) {
-        error.EndOfStream => {
-            var last_buf: [max_getenv_entry_length]u8 = undefined;
-            const chars = reader.interface.readSliceShort(&last_buf) catch return null;
-            if (matchEntry(last_buf[0..chars], name)) |value| {
-                return try allocator.dupe(u8, value);
-            }
-        },
-        else => return err,
     }
     return null;
 }
@@ -123,20 +114,6 @@ fn initFromEnvironFile(io: std.Io, environ_path: []const u8) !void {
         proc_self_environ_values.setLogLevel(parsed);
     }
     print.printDebug("log level: {}", .{proc_self_environ_values.getLogLevel()});
-}
-
-fn takeSentinelOrDiscardOverlyLongLine(reader: *std.Io.File.Reader) ![:0]u8 {
-    if (reader.interface.takeSentinel(0)) |slice| {
-        return slice;
-    } else |err| switch (err) {
-        error.StreamTooLong => {
-            // Ignore lines that are too long for the buffer; advance the the read positon to the next delimiter to
-            // avoid stream corruption.
-            _ = try reader.interface.discardDelimiterInclusive(0);
-            return @constCast("");
-        },
-        else => |leftover_err| return leftover_err,
-    }
 }
 
 /// Takes the next item up to `delimiter` from `reader`, or returns null at the end of the stream. Items that do not

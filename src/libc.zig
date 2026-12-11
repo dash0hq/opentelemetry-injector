@@ -19,7 +19,6 @@ const getenv_function_name = "getenv";
 const setenv_function_name = "setenv";
 
 const reader_buffer_len = 4096;
-const empty_string = @constCast("");
 
 const LibCNameAndFlavor = struct {
     flavor: types.LibCFlavor,
@@ -411,7 +410,10 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
     // to find dlsym in all memory ranges referenced by an /proc/self/maps entry that has the correct permissions.
     //
     // First pass/fast path: look for an entry in /proc/self/maps that matches the libc name.
-    while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
+    while (proc.takeDelimiterSkippingOverlyLong(&reader.interface, '\n') catch {
+        print.printWarn("Failed to read {s}", .{self_maps_path});
+        return error.CannotFindLibcMemoryRange;
+    }) |line| {
         if (processOneGlibcProcSelfMapsLine(
             self_maps_path,
             libc_name_and_flavor,
@@ -422,27 +424,6 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
         )) |libc_info| {
             return libc_info;
         }
-    } else |err| switch (err) {
-        error.ReadFailed => {
-            print.printWarn("Failed to read {s}", .{self_maps_path});
-            return error.CannotFindLibcMemoryRange;
-        },
-        // If the file does not end with a newline, we still need to read and process the last line until EOF.
-        error.EndOfStream => {
-            var buffer: [reader_buffer_len]u8 = undefined;
-            const chars = reader.interface.readSliceShort(&buffer) catch 0;
-            const line = buffer[0..chars];
-            if (processOneGlibcProcSelfMapsLine(
-                self_maps_path,
-                libc_name_and_flavor,
-                dlsym_lookup_fn,
-                line,
-                true,
-                "via libc name",
-            )) |libc_info| {
-                return libc_info;
-            }
-        },
     }
 
     // Second pass: try the dlsym lookup for all /proc/self/maps memory ranges with matching permissions and file names
@@ -450,7 +431,10 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
     maps_file.close(io);
     maps_file = try std.Io.Dir.openFileAbsolute(io, self_maps_path, .{});
     reader = maps_file.readerStreaming(io, &reader_buf);
-    while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
+    while (proc.takeDelimiterSkippingOverlyLong(&reader.interface, '\n') catch {
+        print.printWarn("Failed to read {s}", .{self_maps_path});
+        return error.CannotFindLibcMemoryRange;
+    }) |line| {
         if (processOneGlibcProcSelfMapsLine(
             self_maps_path,
             libc_name_and_flavor,
@@ -461,27 +445,6 @@ fn findGlibcMemoryRangeAndLookupMemoryLocations(
         )) |libc_info| {
             return libc_info;
         }
-    } else |err| switch (err) {
-        error.ReadFailed => {
-            print.printWarn("Failed to read {s}", .{self_maps_path});
-            return error.CannotFindLibcMemoryRange;
-        },
-        // If the file does not end with a newline, we still need to read and process the last line until EOF.
-        error.EndOfStream => {
-            var buffer: [reader_buffer_len]u8 = undefined;
-            const chars = reader.interface.readSliceShort(&buffer) catch 0;
-            const line = buffer[0..chars];
-            if (processOneGlibcProcSelfMapsLine(
-                self_maps_path,
-                libc_name_and_flavor,
-                dlsym_lookup_fn,
-                line,
-                false,
-                "in second pass",
-            )) |libc_info| {
-                return libc_info;
-            }
-        },
     }
 
     return error.CannotFindLibcMemoryRange;
@@ -781,7 +744,10 @@ fn findMuslMemoryRangeAndLookupMemoryLocations(
     var reader_buf: [reader_buffer_len]u8 = undefined;
     var reader = maps_file.readerStreaming(io, &reader_buf);
 
-    while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
+    while (proc.takeDelimiterSkippingOverlyLong(&reader.interface, '\n') catch {
+        print.printWarn("Failed to read {s}", .{self_maps_path});
+        return error.CannotFindLibcMemoryRange;
+    }) |line| {
         if (processOneMuslProcSelfMapsLine(
             self_maps_path,
             libc_name_and_flavor,
@@ -791,26 +757,6 @@ fn findMuslMemoryRangeAndLookupMemoryLocations(
         )) |libc_info| {
             return libc_info;
         }
-    } else |err| switch (err) {
-        error.ReadFailed => {
-            print.printWarn("Failed to read {s}", .{self_maps_path});
-            return error.CannotFindLibcMemoryRange;
-        },
-        // If the file does not end with a newline, we still need to read and process the last line until EOF.
-        error.EndOfStream => {
-            var buffer: [reader_buffer_len]u8 = undefined;
-            const chars = reader.interface.readSliceShort(&buffer) catch 0;
-            const line = buffer[0..chars];
-            if (processOneMuslProcSelfMapsLine(
-                self_maps_path,
-                libc_name_and_flavor,
-                dlsym_lookup_fn,
-                at_base,
-                line,
-            )) |libc_info| {
-                return libc_info;
-            }
-        },
     }
 
     return error.CannotFindLibcMemoryRange;
@@ -1099,38 +1045,16 @@ fn mockFindSymbolsInMemoryRange(
     return error.CannotFindSetenvSymbol;
 }
 
-fn takeSentinelOrDiscardOverlyLongLine(reader: *std.Io.File.Reader) ![]u8 {
-    if (reader.interface.takeSentinel('\n')) |slice| {
-        return slice;
-    } else |err| switch (err) {
-        error.StreamTooLong => {
-            // Ignore lines that are too long for the buffer; advance the the read positon to the next delimiter to
-            // avoid stream corruption.
-            _ = try reader.interface.discardDelimiterInclusive('\n');
-            return empty_string;
-        },
-        else => |leftover_err| return leftover_err,
-    }
-}
-
 fn logProcSelfMaps(io: std.Io, self_maps_path: []const u8) !void {
     var maps_file = try std.Io.Dir.openFileAbsolute(io, self_maps_path, .{});
     defer maps_file.close(io);
     var reader_buf: [reader_buffer_len]u8 = undefined;
     var reader = maps_file.readerStreaming(io, &reader_buf);
-    while (takeSentinelOrDiscardOverlyLongLine(&reader)) |line| {
+    while (proc.takeDelimiterSkippingOverlyLong(&reader.interface, '\n') catch {
+        // ignore error in function only used for logging debug output
+        print.printDebug("Failed to read {s} in logProcSelfMaps", .{self_maps_path});
+        return;
+    }) |line| {
         print.printDebug("{s}", .{line});
-    } else |err| switch (err) {
-        error.ReadFailed => {
-            print.printDebug("Failed to read {s} in logProcSelfMaps", .{self_maps_path});
-            // ignore error in function only used for logging debug output
-        },
-        // If the file does not end with a newline, we still want to print the last line until EOF.
-        error.EndOfStream => {
-            var buffer: [reader_buffer_len]u8 = undefined;
-            const chars = reader.interface.readSliceShort(&buffer) catch 0;
-            const line = buffer[0..chars];
-            print.printDebug("{s}", .{line});
-        },
     }
 }
